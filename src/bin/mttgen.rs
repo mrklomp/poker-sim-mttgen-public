@@ -708,11 +708,15 @@ fn main() -> anyhow::Result<()> {
 
                         if let Some(ref mut bc) = logger {
                             bc.log_row(&TransitionRow {
-                                hand_id, seat,
-                                obs: &obs.x, legal_mask: &obs.legal_mask,
+                                tourney_id,
+                                hand_id,
+                                seat,
+                                obs: &obs.x,
+                                legal_mask: &obs.legal_mask,
                                 action_index: global_idx,
                                 action_human,
-                                reward: 0.0, terminal: false,
+                                reward: 0.0,
+                                terminal: false,
                             })?;
                         }
                     }
@@ -769,11 +773,15 @@ fn main() -> anyhow::Result<()> {
                     if !args.no_bc {
                         if let Some(ref mut bc) = logger {
                             bc.log_row(&TransitionRow {
-                                hand_id: u64::MAX, seat,
-                                obs: &[], legal_mask: &[],
+                                tourney_id,
+                                hand_id: u64::MAX,
+                                seat,
+                                obs: &[],
+                                legal_mask: &[],
                                 action_index: 0,
                                 action_human: "TERMINAL/ICM (cap)".to_string(),
-                                reward: ev[seat] as f32, terminal: true,
+                                reward: ev[seat] as f32,
+                                terminal: true,
                             })?;
                         }
                     }
@@ -814,11 +822,15 @@ fn main() -> anyhow::Result<()> {
                 if !args.no_bc {
                     if let Some(ref mut bc) = logger {
                         bc.log_row(&TransitionRow {
-                            hand_id: u64::MAX, seat,
-                            obs: &[], legal_mask: &[],
+                            tourney_id,
+                            hand_id: u64::MAX,
+                            seat,
+                            obs: &[],
+                            legal_mask: &[],
                             action_index: 0,
                             action_human: "TERMINAL/ICM".to_string(),
-                            reward: ev[seat] as f32, terminal: true,
+                            reward: ev[seat] as f32,
+                            terminal: true,
                         })?;
                     }
                 }

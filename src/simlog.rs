@@ -6,6 +6,7 @@ use std::io::{BufWriter, Write};
 
 #[derive(Serialize)]
 pub struct TransitionRow<'a> {
+    pub tourney_id: u64,
     pub hand_id: u64,
     pub seat: usize,
     pub obs: &'a [f32],
