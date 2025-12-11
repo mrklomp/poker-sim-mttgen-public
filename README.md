@@ -1,70 +1,98 @@
-# poker-sim MTT sandbox (mttgen)
+# poker-sim MTT — Overview
 
-Ce dépôt fournit une sandbox minimale autour du moteur **poker-sim** pour générer des tournois MTT (6–9 joueurs) et analyser des runs de self-play au format NDJSON.
+## Résumé exécutif
 
-L’objectif :  
-- lancer rapidement des simulations MTT avec `mttgen`,  
-- obtenir des fichiers NDJSON structurés (BC / SL / RL),  
-- disposer de scripts Python simples pour résumer le self-play (structure MTT + profil d’agression par street).
+Ce document décrit la version “sandbox publique” de **poker-sim** côté MTT :
 
-Les scripts d’entraînement et les gros jeux de données restent hors de ce dépôt public.
+- un **moteur Rust** capable de simuler des tournois No-Limit Hold’em (MTT, 6–9 joueurs) ;
+- un binaire `mttgen` qui génère des **runs de self-play** au format NDJSON (BC / SL / RL) ;
+- des **scripts Python** pour résumer les runs (structure MTT, agressivité, RL slots) et tracer un histogramme des actions ;
+- un exemple reproductible **end-to-end** :  
+  `commande → NDJSON → stats → graphe → conclusions`.
 
----
-
-## Contenu principal
-
-- `src/bin/mttgen.rs`  
-  Binaire MTT principal. Gère :
-  - structure de tournois (niveaux de blinds, antes, ICM terminal),
-  - agents (epsilon-greedy local, agent `equity_pot`, hooks optionnels pour ONNX AVG/BR),
-  - rebalance writer-side préflop/postflop (cible de proportion postflop).
-
-- `src/simlog.rs`  
-  Logger BC simple vers NDJSON. Chaque ligne contient notamment :
-  - `tourney_id` : identifiant du tournoi (global),
-  - `hand_id` : identifiant de la main (local au tournoi),
-  - `seat` : siège du joueur,
-  - `obs` : vecteur d’observation,
-  - `legal_mask` : masque d’actions légales (24 actions globales),
-  - `action_index` : index global d’action choisi,
-  - `action_human` : description optionnelle (vide pour la plupart des lignes, `TERMINAL/ICM` pour les payoffs),
-  - `reward` : payoff (non nul surtout sur les lignes terminales),
-  - `terminal` : booléen (fin de tournoi / ICM).
-
-- `scripts/summary_selfplay.py`  
-  Résumé **BC** (fichier `--out`) :  
-  - nombre de tournois, mains, décisions,  
-  - décisions moyennes par tournoi / par main,  
-  - distribution par siège,  
-  - distribution des `action_index`,  
-  - **profil d’agression global** (actions index 0 vs index ≠ 0),  
-  - **profil d’agression par street** (Preflop / Flop / Turn / River, via les 4 premiers éléments de `obs`).
-
-- `scripts/summary_selfplay_rl.py`  
-  Résumé **RL** (fichier `--rl-out`, par défaut `nfsp_rl.ndjson`) :  
-  - transitions RL par tournoi (`tourney_id`),  
-  - mains approximatives par tournoi (via `hand_id`),  
-  - ratio de transitions terminales (`done=True`),  
-  - distribution des `action_index` et des rewards moyens par tournoi.
-
-Les fichiers de données (`data/`), modèles (`models/`) et environnements virtuels (`.venv*`) sont ignorés par Git.
+L’objectif explicite : fournir une sandbox raisonnable pour expérimenter, pas un bot “fort” ni un pipeline de recherche complet.  
+Le tuning fin (politiques ONNX, structure de raises, volume Turn/River, entraînement NFSP) est volontairement **hors** de ce dépôt public.
 
 ---
 
-## Prérequis
+## Architecture du moteur
 
-- **Rust** stable (édition 2021)
-- **Python** 3.10+ (pour les scripts de résumé)
-- Optionnel : dépendances ONNX si vous utilisez de vrais modèles AVG/BR  
-  (par défaut on peut désactiver les modèles ONNX via les flags `--avg "" --br ""`).
+### Cœur Rust
 
-Sur Windows, les exemples ci-dessous supposent `cmd.exe` (pas PowerShell).
+Le moteur est organisé autour de quelques modules principaux (dans le crate `poker_sim`) :
+
+- `state` / `rules` / `engine`  
+  Gèrent la dynamique du jeu :
+  - `TableState`, `PlayerState`, `HandState` ;
+  - `NlStructure` (blinds, antes) ;
+  - fonctions `start_hand_nl`, `step_action_nl`, `showdown`.
+
+- `deck` / `cards`  
+  Gestion du paquet standard 52 cartes, distribution des cartes privées et du board.
+
+- `obs`  
+  Construction des observations (vecteurs `obs.x` + `obs.legal_mask` + `obs.action_space`).  
+  Le début de `obs.x` contient un **one-hot de la street** (Preflop, Flop, Turn, River), utilisé côté analyse pour inférer la street.
+
+- `selfplay`  
+  Interface d’agent générique (`Agent`), epsilon-greedy (`EpsGreedy`), RNG, etc.
+
+- `nfsp`  
+  Structures pour logger les transitions SL / RL au format NDJSON (`SLRow`, `RLRow`, `NDJsonLogger`).
+
+### Binaire `mttgen`
+
+Le binaire principal pour les MTT est `src/bin/mttgen.rs`. Il gère :
+
+- la **structure de tournoi** :
+  - niveaux de blinds/antes (`build_levels`) ;
+  - ante global par siège (`post_antes`) ;
+  - payoffs ICM via Monte Carlo (`icm_equity_mc`) en fin de tournoi ou à cap de mains.
+
+- la **boucle de self-play** :
+  - boucles `tourney` / `hand` / `decision` ;
+  - gestion des dealers, éliminations, passage de niveau, cap de mains par tournoi.
+
+- le **rebalance writer-side** :
+  - cible `--target-postflop` (par ex. `0.20` = 20 % des décisions non terminales écrites en postflop) ;
+  - contrôleur `RebalanceCtrl` qui décide pour chaque décision si elle est loggée ou non ;
+  - garantie empirique : ~80 % préflop, ~20 % postflop dans le BC gardé.
+
+- le **logging NDJSON** :
+  - BC via `SimLogger` (`src/simlog.rs`) ;
+  - SL / RL via `NDJsonLogger` (`poker_sim::nfsp`).
 
 ---
 
-## Build
+## Agents disponibles
 
-Compilation du binaire `mttgen` :
+Dans cette sandbox, trois familles de comportements sont possibles :
+
+1. **Epsilon-greedy local (fallback / baseline)**  
+   - Agent simple (`EpsGreedy`) qui choisit une action selon une distribution (probabilité d’exploration contrôlée par `--eps`, `--eps-pre`, `--eps-post`) ;
+   - fonctionne sans modèle externe, utilisé en fallback si aucun ONNX n’est chargé.
+
+2. **Agent `equity_pot` (Rust)**  
+   - Agent plus riche (`EquityPotAgent`) :
+     - estimation d’équité naïve / MC (paramètre `--eq-mc-samples`) ;
+     - presets (`--eq-preset default|realistic|conservative`) pour ajuster les sizings ;
+     - mode discret (projection sur des actions globales Bet/RaiseTo existantes) ou **mode “continu”** (montants libres projetés sur l’espace discret via `nearest_global_for_action`).
+   - Pensé pour des expériences locales, pas exposé comme “solution optimale”.
+
+3. **Hooks AVG / BR (ONNX, optionnels)**  
+   - Le binaire sait charger des politiques ONNX via `OnnxPolicy` (feature `onnx`) :
+     - `--avg` : modèle AVG (policy SL),
+     - `--br` : modèle BR (policy RL),
+     - `--temp-avg` / `--temp-br` : température,
+     - `--group-br`, `--raise-boost`, `--raise-margin` : contrôle de la masse de raises côté BR.
+   - Le mix NFSP est contrôlé par `--eta` (probabilité que la décision courante soit jouée par le slot BR).
+   - Dans la sandbox publique, on fournit surtout le **plumbing** (BC / SL / RL) plutôt que des modèles ONNX entraînés.
+
+---
+
+## Pipeline de self-play
+
+### 1. Build
 
 ```cmd
 cargo build --release --bin mttgen
