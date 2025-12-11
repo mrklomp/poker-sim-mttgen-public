@@ -19,6 +19,8 @@ venv/
 *.ipynb
 /notebooks/**
 /scripts/**
+!/scripts/summary_selfplay.py
+!/scripts/summary_selfplay_rl.py
 train_*.py
 *_nfsp_*.py
 *_bc_*.py
